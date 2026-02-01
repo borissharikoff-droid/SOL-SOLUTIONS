@@ -17,6 +17,7 @@ from wallet import wallet_manager
 from collector import collector
 from trader import copy_trader
 from ai.scorer import wallet_scorer
+from discovery import discovery
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,9 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("stats", self._cmd_stats))
         self._app.add_handler(CommandHandler("positions", self._cmd_positions))
         self._app.add_handler(CommandHandler("help", self._cmd_help))
+        self._app.add_handler(CommandHandler("discover", self._cmd_discover))
+        self._app.add_handler(CommandHandler("recommend", self._cmd_recommend))
+        self._app.add_handler(CommandHandler("autotrack", self._cmd_autotrack))
         
         # Callback query handler
         self._app.add_handler(CallbackQueryHandler(self._handle_callback))
@@ -99,12 +103,19 @@ class TelegramBot:
         
         keyboard = [
             [
-                InlineKeyboardButton("💰 Wallet", callback_data="wallet"),
-                InlineKeyboardButton("📊 Top Wallets", callback_data="top")
+                InlineKeyboardButton("🔍 Discover Wallets", callback_data="discover")
+            ],
+            [
+                InlineKeyboardButton("💡 Recommend", callback_data="recommend"),
+                InlineKeyboardButton("📊 Top", callback_data="top")
             ],
             [
                 InlineKeyboardButton("📋 My List", callback_data="list"),
                 InlineKeyboardButton("📈 Positions", callback_data="positions")
+            ],
+            [
+                InlineKeyboardButton("💰 Wallet", callback_data="wallet"),
+                InlineKeyboardButton("📉 Stats", callback_data="stats")
             ],
             [
                 InlineKeyboardButton("🤖 Status", callback_data="status"),
@@ -391,20 +402,137 @@ class TelegramBot:
         
         text = (
             "📚 <b>Commands</b>\n\n"
-            "/start - Main menu\n"
-            "/wallet - Show wallet address & balance\n"
-            "/top - Top wallets by score\n"
+            "<b>Discovery:</b>\n"
+            "/discover - Find top wallets automatically\n"
+            "/recommend - Get wallet recommendations\n"
+            "/autotrack - Auto-track top wallets\n\n"
+            "<b>Tracking:</b>\n"
             "/track <address> - Start tracking wallet\n"
             "/untrack <address> - Stop tracking\n"
             "/list - My tracked wallets\n"
-            "/analyze <address> - Deep AI analysis\n"
+            "/top - Top wallets by score\n"
+            "/analyze <address> - Deep AI analysis\n\n"
+            "<b>Trading:</b>\n"
+            "/wallet - Show wallet & balance\n"
             "/status - Bot status & toggle\n"
-            "/stats - My trading statistics\n"
             "/positions - Open positions\n"
-            "/help - This message"
+            "/stats - My trading statistics\n"
         )
         
         await update.message.reply_text(text, parse_mode="HTML")
+    
+    async def _cmd_discover(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Запустить автоматический поиск кошельков"""
+        if not self._is_authorized(update.effective_user.id):
+            return
+        
+        await update.message.reply_text(
+            "🔍 <b>Starting wallet discovery...</b>\n\n"
+            "This will:\n"
+            "• Fetch top traders from GMGN\n"
+            "• Find early buyers of successful tokens\n"
+            "• Analyze trending token traders\n\n"
+            "⏳ This may take 2-5 minutes...",
+            parse_mode="HTML"
+        )
+        
+        # Прогресс callback
+        async def on_progress(msg: str):
+            try:
+                await self._send_message(msg)
+            except:
+                pass
+        
+        # Инициализируем discovery если нужно
+        await discovery.init()
+        
+        # Запускаем поиск
+        results = await discovery.run_full_discovery(on_progress=on_progress)
+        
+        # Показываем топ 10
+        if results:
+            lines = ["🏆 <b>Top Discovered Wallets</b>\n"]
+            for i, w in enumerate(results[:10], 1):
+                tier = wallet_scorer.get_tier(w["smart_score"])
+                lines.append(
+                    f"{i}. [{tier}] <code>{w['address'][:12]}...</code>\n"
+                    f"   Score: {w['smart_score']:.0f} | WR: {w['winrate']:.0f}% | PnL: {w['total_pnl']:.1f} SOL"
+                )
+            
+            lines.append(f"\n<i>Total found: {len(results)} wallets</i>")
+            lines.append("\nUse /recommend to see recommendations")
+            lines.append("Use /autotrack to auto-track top wallets")
+            
+            await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+        else:
+            await update.message.reply_text("❌ No wallets found. Try again later.")
+    
+    async def _cmd_recommend(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Показать рекомендации"""
+        if not self._is_authorized(update.effective_user.id):
+            return
+        
+        await discovery.init()
+        recommendations = await discovery.get_recommendations(limit=10)
+        
+        if not recommendations:
+            await update.message.reply_text(
+                "📋 No recommendations yet.\n\n"
+                "Run /discover first to find wallets."
+            )
+            return
+        
+        lines = ["💡 <b>Recommended Wallets to Track</b>\n"]
+        
+        for i, w in enumerate(recommendations, 1):
+            lines.append(
+                f"{i}. [{w['tier']}] <code>{w['address'][:16]}...</code>\n"
+                f"   Score: {w['smart_score']:.0f} | WR: {w['winrate']:.0f}% | "
+                f"PnL: {w['total_pnl']:.1f} SOL | Trades: {w['trades_count']}"
+            )
+        
+        lines.append("\n<i>Use /track <address> to start tracking</i>")
+        lines.append("<i>Or /autotrack to track all recommendations</i>")
+        
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+    
+    async def _cmd_autotrack(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Автоматически добавить топ кошельки"""
+        if not self._is_authorized(update.effective_user.id):
+            return
+        
+        # Получаем лимит из аргументов
+        limit = 5
+        if context.args:
+            try:
+                limit = min(int(context.args[0]), 20)
+            except:
+                pass
+        
+        await discovery.init()
+        recommendations = await discovery.get_recommendations(limit=limit)
+        
+        if not recommendations:
+            await update.message.reply_text(
+                "❌ No wallets to track.\n"
+                "Run /discover first."
+            )
+            return
+        
+        added = 0
+        lines = ["✅ <b>Auto-tracking enabled for:</b>\n"]
+        
+        for w in recommendations:
+            await db.set_tracking(w["address"], True)
+            added += 1
+            lines.append(
+                f"• [{w['tier']}] {w['address'][:12]}... (Score: {w['smart_score']:.0f})"
+            )
+        
+        lines.append(f"\n<b>Added {added} wallets to tracking!</b>")
+        lines.append("\nUse /status to enable copy trading")
+        
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
     
     # ==================== CALLBACKS ====================
     
@@ -479,6 +607,41 @@ class TelegramBot:
                 reply_markup=InlineKeyboardMarkup(keyboard),
                 parse_mode="HTML"
             )
+        
+        elif data == "discover":
+            await query.edit_message_text(
+                "🔍 <b>Starting wallet discovery...</b>\n\n"
+                "⏳ This may take 2-5 minutes.\n"
+                "Progress will be sent as messages.",
+                parse_mode="HTML"
+            )
+            
+            import asyncio
+            
+            async def on_progress(msg):
+                await self._send_message(msg)
+            
+            results = await discovery.run_full_discovery(on_progress=on_progress)
+            
+            if results:
+                lines = ["🏆 <b>Discovery Complete!</b>\n"]
+                for i, w in enumerate(results[:5], 1):
+                    tier = wallet_scorer.get_tier(w["smart_score"])
+                    lines.append(f"{i}. [{tier}] {w['address'][:10]}... Score:{w['smart_score']:.0f}")
+                lines.append(f"\nFound {len(results)} wallets total")
+                lines.append("\nUse /recommend or /autotrack")
+                await self._send_message("\n".join(lines))
+        
+        elif data == "recommend":
+            recommendations = await discovery.get_recommendations(limit=5)
+            if recommendations:
+                lines = ["💡 <b>Recommendations</b>\n"]
+                for i, w in enumerate(recommendations, 1):
+                    lines.append(f"{i}. [{w['tier']}] {w['address'][:10]}... | {w['smart_score']:.0f}")
+                lines.append("\n/autotrack to add all")
+                await query.edit_message_text("\n".join(lines), parse_mode="HTML")
+            else:
+                await query.edit_message_text("No recommendations. Run /discover first.", parse_mode="HTML")
         
         elif data == "stats":
             stats = await db.get_my_stats()

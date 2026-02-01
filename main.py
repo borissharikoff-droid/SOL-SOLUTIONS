@@ -14,6 +14,7 @@ from collector import collector
 from jupiter import jupiter
 from trader import copy_trader
 from telegram_bot import telegram_bot
+from discovery import discovery
 
 # Настройка логирования
 logging.basicConfig(
@@ -53,11 +54,15 @@ async def init_all():
     await collector.init()
     
     # 5. Copy Trader
-    logger.info("[5/6] Initializing copy trader...")
+    logger.info("[5/7] Initializing copy trader...")
     await copy_trader.init()
     
-    # 6. Telegram Bot
-    logger.info("[6/6] Initializing Telegram bot...")
+    # 6. Discovery
+    logger.info("[6/7] Initializing wallet discovery...")
+    await discovery.init()
+    
+    # 7. Telegram Bot
+    logger.info("[7/7] Initializing Telegram bot...")
     await telegram_bot.init()
     
     logger.info("=" * 50)
@@ -71,6 +76,7 @@ async def shutdown():
     
     await copy_trader.stop()
     await telegram_bot.stop()
+    await discovery.close()
     await collector.close()
     await jupiter.close()
     await wallet_manager.close()
