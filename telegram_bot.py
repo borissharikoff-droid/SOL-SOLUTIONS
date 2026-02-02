@@ -51,6 +51,7 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("autotrack", self._cmd_autotrack))
         self._app.add_handler(CommandHandler("autopilot", self._cmd_autopilot))
         self._app.add_handler(CommandHandler("stop", self._cmd_stop))
+        self._app.add_handler(CommandHandler("export", self._cmd_export))
         
         # Callback query handler
         self._app.add_handler(CallbackQueryHandler(self._handle_callback))
@@ -584,6 +585,28 @@ class TelegramBot:
         await update.message.reply_text(
             "⏹️ <b>Autopilot STOPPED</b>\n\n"
             "All trading halted.",
+            parse_mode="HTML"
+        )
+    
+    async def _cmd_export(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Экспорт приватного ключа"""
+        if not self._is_authorized(update.effective_user.id):
+            return
+        
+        import base58
+        
+        # Получаем приватный ключ
+        private_key_bytes = bytes(wallet_manager.keypair)
+        private_key_base58 = base58.b58encode(private_key_bytes).decode()
+        
+        await update.message.reply_text(
+            f"🔐 <b>WALLET EXPORT</b>\n\n"
+            f"⚠️ SAVE THIS! Add to Railway env variables:\n\n"
+            f"<b>Address:</b>\n<code>{wallet_manager.address}</code>\n\n"
+            f"<b>Private Key (base58):</b>\n<code>{private_key_base58}</code>\n\n"
+            f"⚠️ <b>NEVER SHARE THIS WITH ANYONE!</b>\n\n"
+            f"In Railway: Settings → Variables → Add:\n"
+            f"<code>WALLET_PRIVATE_KEY={private_key_base58}</code>",
             parse_mode="HTML"
         )
     

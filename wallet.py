@@ -12,8 +12,9 @@ from solders.pubkey import Pubkey
 from solana.rpc.async_api import AsyncClient
 from cryptography.fernet import Fernet
 
-from config import HELIUS_RPC_URL, ENCRYPTION_KEY
+from config import HELIUS_RPC_URL, ENCRYPTION_KEY, WALLET_PRIVATE_KEY
 from database import db
+import base58
 
 logger = logging.getLogger(__name__)
 
@@ -28,21 +29,51 @@ class WalletManager:
     
     async def init(self):
         """Инициализация"""
-        # Получаем или создаём ключ шифрования
-        encryption_key = ENCRYPTION_KEY
-        if not encryption_key:
-            encryption_key = await self._get_or_create_encryption_key()
-        
-        self._fernet = Fernet(encryption_key.encode())
-        
-        # Получаем или создаём кошелёк
-        encrypted_key = await db.get_config("wallet_private_key")
-        if encrypted_key:
-            self._keypair = self._decrypt_keypair(encrypted_key)
-            logger.info(f"[WALLET] Loaded existing wallet: {self.address}")
+        # Проверяем есть ли приватный ключ в переменных окружения
+        if WALLET_PRIVATE_KEY:
+            try:
+                # Приватный ключ в base58 формате
+                private_key_bytes = base58.b58decode(WALLET_PRIVATE_KEY)
+                self._keypair = Keypair.from_bytes(private_key_bytes)
+                logger.info(f"[WALLET] Loaded wallet from env: {self.address}")
+            except Exception as e:
+                logger.error(f"[WALLET] Error loading wallet from env: {e}")
+                # Создаём новый если ошибка
+                self._keypair = Keypair()
+                # Логируем приватный ключ чтобы сохранить!
+                pk_base58 = base58.b58encode(bytes(self._keypair)).decode()
+                logger.warning(f"[WALLET] NEW WALLET CREATED! Save this private key:")
+                logger.warning(f"[WALLET] PRIVATE_KEY={pk_base58}")
+                logger.warning(f"[WALLET] ADDRESS={self.address}")
         else:
-            self._keypair = await self._create_new_wallet()
-            logger.info(f"[WALLET] Created new wallet: {self.address}")
+            # Пробуем загрузить из базы
+            encryption_key = ENCRYPTION_KEY
+            if not encryption_key:
+                encryption_key = await self._get_or_create_encryption_key()
+            
+            self._fernet = Fernet(encryption_key.encode())
+            
+            encrypted_key = await db.get_config("wallet_private_key")
+            if encrypted_key:
+                self._keypair = self._decrypt_keypair(encrypted_key)
+                logger.info(f"[WALLET] Loaded wallet from DB: {self.address}")
+            else:
+                # Создаём новый кошелёк
+                self._keypair = Keypair()
+                
+                # Сохраняем в базу
+                encrypted = self._encrypt_keypair(self._keypair)
+                await db.set_config("wallet_private_key", encrypted)
+                await db.set_config("wallet_address", str(self._keypair.pubkey()))
+                
+                # ВАЖНО: Логируем приватный ключ для сохранения в env
+                pk_base58 = base58.b58encode(bytes(self._keypair)).decode()
+                logger.warning(f"[WALLET] ⚠️ NEW WALLET CREATED!")
+                logger.warning(f"[WALLET] Add to Railway environment variables:")
+                logger.warning(f"[WALLET] WALLET_PRIVATE_KEY={pk_base58}")
+                logger.warning(f"[WALLET] ADDRESS={self.address}")
+                
+                logger.info(f"[WALLET] Created new wallet: {self.address}")
         
         # RPC клиент
         self._rpc = AsyncClient(HELIUS_RPC_URL)

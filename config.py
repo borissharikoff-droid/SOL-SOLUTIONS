@@ -13,6 +13,9 @@ TELEGRAM_USER_ID = int(os.getenv("TELEGRAM_USER_ID", "0"))
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY", "")
 
+# Wallet - если задан приватный ключ, используем его
+WALLET_PRIVATE_KEY = os.getenv("WALLET_PRIVATE_KEY", "")
+
 # Helius endpoints
 HELIUS_RPC_URL = f"https://mainnet.helius-rpc.com/?api-key={HELIUS_API_KEY}"
 HELIUS_WS_URL = f"wss://mainnet.helius-rpc.com/?api-key={HELIUS_API_KEY}"
