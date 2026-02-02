@@ -18,6 +18,7 @@ from collector import collector
 from trader import copy_trader
 from ai.scorer import wallet_scorer
 from discovery import discovery
+from autopilot import autopilot
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,8 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("discover", self._cmd_discover))
         self._app.add_handler(CommandHandler("recommend", self._cmd_recommend))
         self._app.add_handler(CommandHandler("autotrack", self._cmd_autotrack))
+        self._app.add_handler(CommandHandler("autopilot", self._cmd_autopilot))
+        self._app.add_handler(CommandHandler("stop", self._cmd_stop))
         
         # Callback query handler
         self._app.add_handler(CallbackQueryHandler(self._handle_callback))
@@ -103,19 +106,19 @@ class TelegramBot:
         
         keyboard = [
             [
-                InlineKeyboardButton("🔍 Discover Wallets", callback_data="discover")
+                InlineKeyboardButton("🚀 START AUTOPILOT", callback_data="autopilot_start")
             ],
             [
-                InlineKeyboardButton("💡 Recommend", callback_data="recommend"),
-                InlineKeyboardButton("📊 Top", callback_data="top")
-            ],
-            [
-                InlineKeyboardButton("📋 My List", callback_data="list"),
-                InlineKeyboardButton("📈 Positions", callback_data="positions")
+                InlineKeyboardButton("⏹️ STOP", callback_data="autopilot_stop"),
+                InlineKeyboardButton("📊 Status", callback_data="autopilot_status")
             ],
             [
                 InlineKeyboardButton("💰 Wallet", callback_data="wallet"),
-                InlineKeyboardButton("📉 Stats", callback_data="stats")
+                InlineKeyboardButton("📈 Positions", callback_data="positions")
+            ],
+            [
+                InlineKeyboardButton("📉 Stats", callback_data="stats"),
+                InlineKeyboardButton("📋 Tracked", callback_data="list")
             ],
             [
                 InlineKeyboardButton("🤖 Status", callback_data="status"),
@@ -402,21 +405,19 @@ class TelegramBot:
         
         text = (
             "📚 <b>Commands</b>\n\n"
-            "<b>Discovery:</b>\n"
-            "/discover - Find top wallets automatically\n"
-            "/recommend - Get wallet recommendations\n"
-            "/autotrack - Auto-track top wallets\n\n"
-            "<b>Tracking:</b>\n"
-            "/track <address> - Start tracking wallet\n"
-            "/untrack <address> - Stop tracking\n"
-            "/list - My tracked wallets\n"
-            "/top - Top wallets by score\n"
-            "/analyze <address> - Deep AI analysis\n\n"
-            "<b>Trading:</b>\n"
-            "/wallet - Show wallet & balance\n"
-            "/status - Bot status & toggle\n"
+            "<b>🚀 AUTOPILOT:</b>\n"
+            "/autopilot - Start full autopilot mode\n"
+            "/stop - Stop everything\n\n"
+            "<b>Manual controls:</b>\n"
+            "/discover - Find wallets manually\n"
+            "/recommend - See recommendations\n"
+            "/autotrack - Track top wallets\n\n"
+            "<b>Info:</b>\n"
+            "/wallet - Your wallet & balance\n"
             "/positions - Open positions\n"
-            "/stats - My trading statistics\n"
+            "/stats - Trading statistics\n"
+            "/list - Tracked wallets\n"
+            "/analyze <address> - AI analysis\n"
         )
         
         await update.message.reply_text(text, parse_mode="HTML")
@@ -534,6 +535,58 @@ class TelegramBot:
         
         await update.message.reply_text("\n".join(lines), parse_mode="HTML")
     
+    async def _cmd_autopilot(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Запустить автопилот"""
+        if not self._is_authorized(update.effective_user.id):
+            return
+        
+        # Проверяем баланс
+        balance = await wallet_manager.get_balance()
+        
+        if balance < 0.1:
+            await update.message.reply_text(
+                f"⚠️ <b>Need more SOL to start!</b>\n\n"
+                f"Current balance: {balance:.4f} SOL\n"
+                f"Minimum required: 0.1 SOL\n\n"
+                f"Send SOL to:\n<code>{wallet_manager.address}</code>",
+                parse_mode="HTML"
+            )
+            return
+        
+        await update.message.reply_text(
+            "🚀 <b>Starting Autopilot...</b>\n\n"
+            "The bot will now:\n"
+            "• Find top wallets automatically\n"
+            "• Track the best traders\n"
+            "• Copy their trades\n"
+            "• Exit when they exit\n"
+            "• Learn and adapt\n\n"
+            "⏳ Initializing...",
+            parse_mode="HTML"
+        )
+        
+        # Устанавливаем callback для статусов
+        autopilot.on_status(self._send_alert)
+        
+        # Запускаем автопилот
+        import asyncio
+        asyncio.create_task(autopilot.start())
+        self._trading_enabled = True
+    
+    async def _cmd_stop(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Остановить всё"""
+        if not self._is_authorized(update.effective_user.id):
+            return
+        
+        await autopilot.stop()
+        self._trading_enabled = False
+        
+        await update.message.reply_text(
+            "⏹️ <b>Autopilot STOPPED</b>\n\n"
+            "All trading halted.",
+            parse_mode="HTML"
+        )
+    
     # ==================== CALLBACKS ====================
     
     async def _handle_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -642,6 +695,55 @@ class TelegramBot:
                 await query.edit_message_text("\n".join(lines), parse_mode="HTML")
             else:
                 await query.edit_message_text("No recommendations. Run /discover first.", parse_mode="HTML")
+        
+        elif data == "autopilot_start":
+            balance = await wallet_manager.get_balance()
+            
+            if balance < 0.1:
+                await query.edit_message_text(
+                    f"⚠️ <b>Need more SOL!</b>\n\n"
+                    f"Balance: {balance:.4f} SOL\n"
+                    f"Need: 0.1+ SOL\n\n"
+                    f"Deposit to:\n<code>{wallet_manager.address}</code>",
+                    parse_mode="HTML"
+                )
+                return
+            
+            await query.edit_message_text(
+                "🚀 <b>Starting Autopilot...</b>\n\n"
+                "Initializing...",
+                parse_mode="HTML"
+            )
+            
+            autopilot.on_status(self._send_alert)
+            
+            import asyncio
+            asyncio.create_task(autopilot.start())
+            self._trading_enabled = True
+        
+        elif data == "autopilot_stop":
+            await autopilot.stop()
+            self._trading_enabled = False
+            await query.edit_message_text(
+                "⏹️ <b>Autopilot STOPPED</b>",
+                parse_mode="HTML"
+            )
+        
+        elif data == "autopilot_status":
+            status = await autopilot.get_status()
+            
+            running_text = "🟢 RUNNING" if status["running"] else "🔴 STOPPED"
+            
+            await query.edit_message_text(
+                f"📊 <b>Autopilot Status</b>\n\n"
+                f"Status: <b>{running_text}</b>\n"
+                f"Balance: <b>{status['balance_sol']:.4f} SOL</b>\n"
+                f"Tracking: <b>{status['tracked_wallets']}</b> wallets\n"
+                f"Positions: <b>{status['open_positions']}</b> open\n"
+                f"Total trades: <b>{status['total_trades']}</b>\n"
+                f"Total PnL: <b>{status['total_pnl']:+.4f} SOL</b>",
+                parse_mode="HTML"
+            )
         
         elif data == "stats":
             stats = await db.get_my_stats()

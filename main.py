@@ -15,6 +15,7 @@ from jupiter import jupiter
 from trader import copy_trader
 from telegram_bot import telegram_bot
 from discovery import discovery
+from autopilot import autopilot
 
 # Настройка логирования
 logging.basicConfig(
@@ -74,6 +75,7 @@ async def shutdown():
     """Graceful shutdown"""
     logger.info("Shutting down...")
     
+    await autopilot.stop()
     await copy_trader.stop()
     await telegram_bot.stop()
     await discovery.close()
